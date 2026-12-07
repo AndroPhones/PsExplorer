@@ -20,12 +20,22 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: Find project directory
+      - name: Prepare project
         id: proj
+        shell: bash
         run: |
-          FILE=$(find . -maxdepth 3 -name settings.gradle.kts -not -path './.git/*' | head -n1)
+          shopt -s nullglob
+          for z in *.zip; do
+            if unzip -tq "$z" >/dev/null 2>&1; then
+              echo "Распаковываю $z"
+              unzip -q -o "$z" -d _src
+            else
+              echo "Пропускаю повреждённый архив $z"
+            fi
+          done
+          FILE=$(find . -maxdepth 4 -name settings.gradle.kts -not -path './.git/*' | head -n1)
           if [ -z "$FILE" ]; then
-            echo "settings.gradle.kts не найден: загрузите файлы проекта в репозиторий (не архивом)"
+            echo "Проект не найден: загрузите рабочий PsExplorer.zip в корень репозитория"
             exit 1
           fi
           echo "dir=$(dirname "$FILE")" >> "$GITHUB_OUTPUT"
