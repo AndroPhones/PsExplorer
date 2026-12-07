@@ -10,22 +10,37 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - name: Extract project source
-        run: unzip -q PsExplorer-source.zip
+
+      - name: Find project directory
+        id: proj
+        run: |
+          FILE=$(find . -maxdepth 3 -name settings.gradle.kts -not -path './.git/*' | head -n1)
+          if [ -z "$FILE" ]; then
+            echo "settings.gradle.kts не найден: загрузите файлы проекта в репозиторий (не архивом)"
+            exit 1
+          fi
+          echo "dir=$(dirname "$FILE")" >> "$GITHUB_OUTPUT"
+
       - name: Build debug APK
-        run: gradle -p PsExplorer :app:assembleDebug --stacktrace
+        working-directory: ${{ steps.proj.outputs.dir }}
+        run: gradle :app:assembleDebug --stacktrace
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: PsExplorer-debug-apk
-          path: PsExplorer/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ steps.proj.outputs.dir }}/app/build/outputs/apk/debug/app-debug.apk
+
       - name: Unit tests
         continue-on-error: true
-        run: gradle -p PsExplorer :app:testDebugUnitTest --stacktrace
+        working-directory: ${{ steps.proj.outputs.dir }}
+        run: gradle :app:testDebugUnitTest --stacktrace
