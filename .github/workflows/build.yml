@@ -3,6 +3,9 @@ name: Build APK
 on:
   push:
     branches: [main, master]
+    paths-ignore:
+      - "README.md"
+      - "Old Versions/**"
   workflow_dispatch:
 
 jobs:
@@ -20,35 +23,60 @@ jobs:
         with:
           gradle-version: "8.9"
 
+      # Берёт самый новый рабочий архив "PsExplorer V<версия>.zip" из корня репозитория.
+      # Архивы в папке "Old Versions" не используются. Версия читается из проекта.
       - name: Prepare project
         id: proj
         shell: bash
         run: |
-          shopt -s nullglob
-          for z in *.zip; do
-            if unzip -tq "$z" >/dev/null 2>&1; then
-              echo "Распаковываю $z"
-              unzip -q -o "$z" -d _src
-            else
-              echo "Пропускаю повреждённый архив $z"
+          set -e
+          LATEST=""
+          while IFS= read -r z; do
+            [ -z "$z" ] && continue
+            if unzip -tq "$z" > /dev/null 2>&1; then
+              LATEST="$z"
+              break
             fi
-          done
-          FILE=$(find . -maxdepth 4 -name settings.gradle.kts -not -path './.git/*' | head -n1)
+            echo "Skipping corrupted archive: $z"
+          done < <(ls -1 PsExplorer\ V*.zip 2>/dev/null | sort -rV)
+
+          if [ -n "$LATEST" ]; then
+            echo "Using archive: $LATEST"
+            rm -rf _src
+            unzip -q -o "$LATEST" -d _src
+            FILE=$(find _src -maxdepth 3 -name settings.gradle.kts | head -n1)
+          else
+            echo "No valid 'PsExplorer V*.zip' found, looking for an unpacked project"
+            FILE=$(find . -maxdepth 4 -name settings.gradle.kts -not -path './.git/*' -not -path './Old Versions/*' | head -n1)
+          fi
+
           if [ -z "$FILE" ]; then
-            echo "Проект не найден: загрузите рабочий PsExplorer.zip в корень репозитория"
+            echo "Project not found: upload 'PsExplorer V<version>.zip' to the repository root"
             exit 1
           fi
-          echo "dir=$(dirname "$FILE")" >> "$GITHUB_OUTPUT"
+
+          DIR=$(dirname "$FILE")
+          VERSION=$(grep -oE 'versionName = "[^"]+"' "$DIR/app/build.gradle.kts" | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          if [ -z "$VERSION" ]; then VERSION="dev"; fi
+          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Project: $DIR, version: $VERSION"
 
       - name: Build debug APK
         working-directory: ${{ steps.proj.outputs.dir }}
         run: gradle :app:assembleDebug --stacktrace
 
+      - name: Name the APK
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp "${{ steps.proj.outputs.dir }}/app/build/outputs/apk/debug/app-debug.apk" "dist/PsExplorer-V${{ steps.proj.outputs.version }}.apk"
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: PsExplorer-debug-apk
-          path: ${{ steps.proj.outputs.dir }}/app/build/outputs/apk/debug/app-debug.apk
+          name: PsExplorer-debug-apkV${{ steps.proj.outputs.version }}
+          path: dist/PsExplorer-V${{ steps.proj.outputs.version }}.apk
 
       - name: Unit tests
         continue-on-error: true
